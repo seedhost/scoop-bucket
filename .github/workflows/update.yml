@@ -1,0 +1,42 @@
+name: Update to the newest release
+
+# Keeps `scoop install seedhost` on the newest stable Seed Hosting release. Every few hours it reads the latest
+# release on GitHub and, when there is a newer one, writes its version, address and published SHA-256 checksum.
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Read the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/seedhost/seedhost/releases/latest > "$RUNNER_TEMP/release.json"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/SHA256SUMS.txt" "https://github.com/seedhost/seedhost/releases/latest/download/SHA256SUMS.txt"
+          python3 update.py "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/SHA256SUMS.txt"
+      - name: Save the change
+        run: |
+          if git diff --quiet; then echo "Already the newest release."; exit 0; fi
+          version=$(python3 -c "import json; print(json.load(open('bucket/seedhost.json'))['version'])")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "seedhost: Update to version $version"
+          git push
+      # GitHub switches scheduled workflows off after 60 days without a commit; this keeps it on.
+      - name: Keep the schedule on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/enable"
